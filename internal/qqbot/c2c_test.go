@@ -99,6 +99,24 @@ func TestBindingMenuPreservesExistingItemsAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestBindingMenuAcceptsUnconfiguredMenuWithoutVersion(t *testing.T) {
+	for _, body := range []string{`{"menu":{}}`, `{"menu":null}`} {
+		client, requests := replyStub(t, body)
+		if err := client.EnsureBindingMenu(context.Background()); err != nil {
+			t.Fatalf("unconfigured menu %s: %v", body, err)
+		}
+		got := requests()
+		if len(got) != 2 {
+			t.Fatalf("expected menu read and write: %+v", got)
+		}
+		menu, _ := got[1].Body["menu"].(map[string]any)
+		items, _ := menu["items"].([]any)
+		if len(items) != 1 || items[0].(map[string]any)["send_message"] != "/绑定" {
+			t.Fatalf("binding menu not created: %+v", menu)
+		}
+	}
+}
+
 func TestBindingMenuFailsWithoutOverwriting(t *testing.T) {
 	fullItems := make([]map[string]string, 10)
 	for i := range fullItems {

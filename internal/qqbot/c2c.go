@@ -48,17 +48,20 @@ func (c *Client) EnsureBindingMenu(ctx context.Context) error {
 	}
 	req.Header.Set("Authorization", "QQBot "+token)
 	var out struct {
-		Menu    map[string]json.RawMessage `json:"menu"`
-		Version *int                       `json:"version"`
+		Menu json.RawMessage `json:"menu"`
 	}
 	if err := c.do(req, &out); err != nil {
 		return err
 	}
-	if out.Version == nil {
-		return fmt.Errorf("menu response is missing version")
+	if len(out.Menu) == 0 {
+		return fmt.Errorf("menu response is missing menu")
+	}
+	var menu map[string]json.RawMessage
+	if err := json.Unmarshal(out.Menu, &menu); err != nil {
+		return err
 	}
 	var items []json.RawMessage
-	if raw := out.Menu["items"]; len(raw) > 0 {
+	if raw := menu["items"]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &items); err != nil {
 			return err
 		}
@@ -83,14 +86,14 @@ func (c *Client) EnsureBindingMenu(ctx context.Context) error {
 		return fmt.Errorf("C2C menu already has 10 items")
 	}
 	items = append(items, json.RawMessage(`{"type":"send_message","name":"绑定账号","send_message":"/绑定"}`))
-	if out.Menu == nil {
-		out.Menu = map[string]json.RawMessage{}
+	if menu == nil {
+		menu = map[string]json.RawMessage{}
 	}
-	out.Menu["items"], err = json.Marshal(items)
+	menu["items"], err = json.Marshal(items)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(map[string]any{"menu": out.Menu})
+	body, err := json.Marshal(map[string]any{"menu": menu})
 	if err != nil {
 		return err
 	}
