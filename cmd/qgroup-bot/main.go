@@ -17,6 +17,7 @@ import (
 
 	"qgroup-bot/internal/admin"
 	"qgroup-bot/internal/approval"
+	"qgroup-bot/internal/binding"
 	"qgroup-bot/internal/chat"
 	"qgroup-bot/internal/config"
 	"qgroup-bot/internal/guard"
@@ -107,11 +108,19 @@ func run() error {
 		log.Info("admin panel mounted", "path", panelPath)
 	}
 	router := chat.NewRouter(log, handlers...)
+	bindings := binding.New(st, qq, dir, cfg.AllowedGroups, log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	handler, err := qqbot.NewHandler(cfg.AppID, cfg.AppSecret, cfg.MaxSkew, 128, svc.HandleJoin, router.HandleGroupMessage, log)
+	menuCtx, menuCancel := context.WithTimeout(ctx, 20*time.Second)
+	if err := qq.EnsureBindingMenu(menuCtx); err != nil {
+		log.Error("binding menu setup failed", "error", err)
+	} else {
+		log.Info("binding menu ready")
+	}
+	menuCancel()
+	handler, err := qqbot.NewHandler(cfg.AppID, cfg.AppSecret, cfg.MaxSkew, 128, svc.HandleJoin, router.HandleGroupMessage, bindings.HandleEvent, log)
 	if err != nil {
 		return err
 	}

@@ -172,6 +172,23 @@ func (c *Client) ReplyGroupMarkdown(ctx context.Context, groupOpenID, msgID, mar
 	return nil
 }
 
+func (c *Client) AcknowledgeInteraction(ctx context.Context, interactionID string) error {
+	if interactionID == "" {
+		return fmt.Errorf("missing interaction id")
+	}
+	token, err := c.accessToken(ctx)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.base+"/interactions/"+url.PathEscape(interactionID), strings.NewReader(`{"code":0}`))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "QQBot "+token)
+	return c.do(req, nil)
+}
+
 func (c *Client) do(req *http.Request, out any) error {
 	resp, err := c.hc.Do(req)
 	if err != nil {

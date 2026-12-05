@@ -20,18 +20,22 @@ type JoinHandler func(ctx context.Context, ev *JoinRequestEvent)
 // member is anchored.
 type MessageHandler func(ctx context.Context, ev *GroupMessageEvent)
 
+type EventHandler func(ctx context.Context, ev *Envelope)
+
 type Handler struct {
-	keys      *KeyPair
-	appID     string
-	maxSkew   time.Duration
-	onJoin    JoinHandler
-	onMessage MessageHandler
-	log       *slog.Logger
-	queue     chan *JoinRequestEvent
-	msgQueue  chan *GroupMessageEvent
+	keys       *KeyPair
+	appID      string
+	maxSkew    time.Duration
+	onJoin     JoinHandler
+	onMessage  MessageHandler
+	onEvent    EventHandler
+	log        *slog.Logger
+	queue      chan *JoinRequestEvent
+	msgQueue   chan *GroupMessageEvent
+	eventQueue chan *Envelope
 }
 
-func NewHandler(appID, botSecret string, maxSkew time.Duration, queueSize int, onJoin JoinHandler, onMessage MessageHandler, log *slog.Logger) (*Handler, error) {
+func NewHandler(appID, botSecret string, maxSkew time.Duration, queueSize int, onJoin JoinHandler, onMessage MessageHandler, onEvent EventHandler, log *slog.Logger) (*Handler, error) {
 	keys, err := NewKeyPair(botSecret)
 	if err != nil {
 		return nil, err
@@ -40,14 +44,16 @@ func NewHandler(appID, botSecret string, maxSkew time.Duration, queueSize int, o
 		queueSize = 128
 	}
 	return &Handler{
-		keys:      keys,
-		appID:     appID,
-		maxSkew:   maxSkew,
-		onJoin:    onJoin,
-		onMessage: onMessage,
-		log:       log,
-		queue:     make(chan *JoinRequestEvent, queueSize),
-		msgQueue:  make(chan *GroupMessageEvent, queueSize),
+		keys:       keys,
+		appID:      appID,
+		maxSkew:    maxSkew,
+		onJoin:     onJoin,
+		onMessage:  onMessage,
+		onEvent:    onEvent,
+		log:        log,
+		queue:      make(chan *JoinRequestEvent, queueSize),
+		msgQueue:   make(chan *GroupMessageEvent, queueSize),
+		eventQueue: make(chan *Envelope, queueSize),
 	}, nil
 }
 
@@ -57,6 +63,18 @@ func NewHandler(appID, botSecret string, maxSkew time.Duration, queueSize int, o
 // order the platform sent is kept, and a message is handled one at a time so a
 // burst of mentions cannot turn into a stampede of provider calls.
 func (h *Handler) Start(ctx context.Context) {
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-h.eventQueue:
+				if h.onEvent != nil {
+					h.onEvent(ctx, ev)
+				}
+			}
+		}
+	}()
 	go func() {
 		for {
 			select {
@@ -142,9 +160,16 @@ func (h *Handler) handleValidation(w http.ResponseWriter, env Envelope) {
 }
 
 func (h *Handler) handleDispatch(w http.ResponseWriter, env Envelope) {
-	writeJSON(w, http.StatusOK, map[string]any{"op": OpCallbackACK})
-
 	switch env.T {
+	case EventGroupMemberAdd, EventGroupMemberRemove, EventInteractionCreate, EventC2CMessageCreate:
+		select {
+		case h.eventQueue <- &env:
+		default:
+			h.log.Error("event queue full", "t", env.T, "id", env.ID)
+			http.Error(w, "event queue full", http.StatusServiceUnavailable)
+			return
+		}
+
 	case EventGroupJoinRequest:
 		var ev JoinRequestEvent
 		if err := json.Unmarshal(env.D, &ev); err != nil {
@@ -180,6 +205,7 @@ func (h *Handler) handleDispatch(w http.ResponseWriter, env Envelope) {
 		// actually subscribed to is only visible on the wire.
 		h.log.Info("ignored event", "t", env.T, "id", env.ID)
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"op": OpCallbackACK})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

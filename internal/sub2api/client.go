@@ -36,21 +36,23 @@ func New(baseURL, adminKey, userRoute string, hc *http.Client) *Client {
 	}
 }
 
-// response mirrors sub2api's admin envelope. `code` is a number on success and
-// a string token like "INVALID_TOKEN" on auth failure, so it stays raw.
+// User is the backend identity used by both join approval and C2C binding.
+type User struct {
+	ID         int64      `json:"id"`
+	Email      string     `json:"email"`
+	Username   string     `json:"username"`
+	Status     string     `json:"status"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	CreatedAt  *time.Time `json:"created_at"`
+}
+
+// The admin envelope uses either a numeric code or a string error token.
 type response struct {
 	Code    json.RawMessage `json:"code"`
 	Message string          `json:"message"`
 	Data    struct {
-		Total int `json:"total"`
-		Items []struct {
-			ID         int64      `json:"id"`
-			Email      string     `json:"email"`
-			Username   string     `json:"username"`
-			Status     string     `json:"status"`
-			LastUsedAt *time.Time `json:"last_used_at"`
-			CreatedAt  *time.Time `json:"created_at"`
-		} `json:"items"`
+		Total int    `json:"total"`
+		Items []User `json:"items"`
 	} `json:"data"`
 }
 
@@ -73,6 +75,27 @@ type auditResponse struct {
 // The admin user list search is fuzzy, so each returned row is checked against
 // the requested field before it counts.
 func (c *Client) FindUser(ctx context.Context, identifier string, byEmail bool) (bool, bool, bool, error) {
+	item, err := c.findUser(ctx, identifier, byEmail)
+	if err != nil || item == nil {
+		return false, false, false, err
+	}
+	if item.ID <= 0 || item.CreatedAt == nil {
+		return false, false, false, fmt.Errorf("sub2api user response is missing id or created_at")
+	}
+	activity, err := c.hasNonAnnouncementActivity(ctx, item.ID, *item.CreatedAt, item.LastUsedAt)
+	return true, strings.EqualFold(item.Status, "active"), activity, err
+}
+
+// Binding only needs an existing account, not the join-approval activity check.
+func (c *Client) FindUserByEmail(ctx context.Context, email string) (*User, error) {
+	item, err := c.findUser(ctx, strings.TrimSpace(email), true)
+	if err == nil && item != nil && item.ID <= 0 {
+		return nil, fmt.Errorf("sub2api user response is missing id")
+	}
+	return item, err
+}
+
+func (c *Client) findUser(ctx context.Context, identifier string, byEmail bool) (*User, error) {
 	q := url.Values{}
 	q.Set("search", identifier)
 	q.Set("page", "1")
@@ -80,30 +103,30 @@ func (c *Client) FindUser(ctx context.Context, identifier string, byEmail bool) 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+c.userRoute+"?"+q.Encode(), nil)
 	if err != nil {
-		return false, false, false, err
+		return nil, err
 	}
 	req.Header.Set("x-api-key", c.adminKey)
 
 	resp, err := c.hc.Do(req)
 	if err != nil {
-		return false, false, false, fmt.Errorf("query sub2api: %w", err)
+		return nil, fmt.Errorf("query sub2api: %w", err)
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return false, false, false, fmt.Errorf("read sub2api response: %w", err)
+		return nil, fmt.Errorf("read sub2api response: %w", err)
 	}
 	var out response
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return false, false, false, fmt.Errorf("decode sub2api response: %w (body=%s)", err, truncate(raw))
+		return nil, fmt.Errorf("decode sub2api response: %w (body=%s)", err, truncate(raw))
 	}
-	if string(out.Code) != "0" {
-		return false, false, false, fmt.Errorf("sub2api error http=%d code=%s message=%s", resp.StatusCode, string(out.Code), out.Message)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || string(out.Code) != "0" {
+		return nil, fmt.Errorf("sub2api error http=%d code=%s message=%s", resp.StatusCode, string(out.Code), out.Message)
 	}
 	if out.Data.Total > len(out.Data.Items) {
 		// More matches than we fetched: absence cannot be concluded.
-		return false, false, false, fmt.Errorf("sub2api search truncated: %d matches, only %d fetched", out.Data.Total, len(out.Data.Items))
+		return nil, fmt.Errorf("sub2api search truncated: %d matches, only %d fetched", out.Data.Total, len(out.Data.Items))
 	}
 	for _, item := range out.Data.Items {
 		value := item.Username
@@ -111,14 +134,10 @@ func (c *Client) FindUser(ctx context.Context, identifier string, byEmail bool) 
 			value = item.Email
 		}
 		if strings.EqualFold(strings.TrimSpace(value), identifier) {
-			if item.ID <= 0 || item.CreatedAt == nil {
-				return false, false, false, fmt.Errorf("sub2api user response is missing id or created_at")
-			}
-			activity, err := c.hasNonAnnouncementActivity(ctx, item.ID, *item.CreatedAt, item.LastUsedAt)
-			return true, strings.EqualFold(item.Status, "active"), activity, err
+			return &item, nil
 		}
 	}
-	return false, false, false, nil
+	return nil, nil
 }
 
 func (c *Client) hasNonAnnouncementActivity(ctx context.Context, userID int64, since time.Time, lastUsedAt *time.Time) (bool, error) {

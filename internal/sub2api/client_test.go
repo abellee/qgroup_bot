@@ -36,6 +36,27 @@ func newStub(t *testing.T, body string) (string, *recorded) {
 
 const realEmail = "abellee@example.com"
 
+func TestBindingEmailLookupNeedsExistenceOnlyAndExactMatch(t *testing.T) {
+	for _, tc := range []struct {
+		body           string
+		found, wantErr bool
+	}{
+		{`{"code":0,"data":{"total":1,"items":[{"id":2,"email":" AbelLee@Example.COM ","status":"disabled"}]}}`, true, false},
+		{`{"code":0,"data":{"total":1,"items":[{"id":2,"email":"abellee@example.com.other"}]}}`, false, false},
+		{`{"code":0,"data":{"total":1,"items":[{"email":"abellee@example.com"}]}}`, false, true},
+	} {
+		base, rec := newStub(t, tc.body)
+		c := New(base, "key", "/api/v1/admin/users", &http.Client{})
+		user, err := c.FindUserByEmail(context.Background(), realEmail)
+		if (err != nil) != tc.wantErr || (user != nil) != tc.found {
+			t.Fatalf("user=%+v err=%v body=%s", user, err, tc.body)
+		}
+		if rec.auditQuery != nil {
+			t.Fatal("binding unexpectedly queried account activity")
+		}
+	}
+}
+
 func TestFindUserByEmailUsesAdminKeyAndExactMatch(t *testing.T) {
 	base, rec := newStub(t, `{"code":0,"message":"success","data":{"total":1,"items":[{"id":4,"email":"`+realEmail+`","username":"abel","status":"active","created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-13T00:00:00Z"}]}}`)
 	c := New(base, "admin-key", "/api/v1/admin/users", &http.Client{})

@@ -64,6 +64,8 @@ a { color: var(--accent); text-decoration: none; }
 .topbar nav { margin-left: auto; display: flex; align-items: center; gap: 12px; color: var(--muted); }
 
 .wrap { max-width: 1080px; margin: 0 auto; padding: 22px; }
+.page-tabs { display: flex; gap: 10px; margin-bottom: 20px; }
+.page-pagination { display: flex; gap: 14px; align-items: center; justify-content: flex-end; margin-top: 16px; }
 .page-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .page-head h1 { font-size: 19px; margin: 0; }
 .page-head .spacer { margin-left: auto; }

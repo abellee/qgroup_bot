@@ -79,6 +79,27 @@ CREATE TABLE IF NOT EXISTS settings (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS membership_events (
+	event_id TEXT PRIMARY KEY,
+	group_openid TEXT NOT NULL,
+	member_openid TEXT NOT NULL,
+	present INTEGER NOT NULL,
+	event_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS membership_events_time ON membership_events (event_at DESC, event_id);
+
+CREATE TABLE IF NOT EXISTS binding_requests (
+	user_openid TEXT PRIMARY KEY,
+	expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS qq_bindings (
+	user_openid TEXT PRIMARY KEY,
+	user_id INTEGER NOT NULL UNIQUE,
+	email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+	bound_at TEXT NOT NULL
+);
 `
 
 func (s *Store) migrate() error {

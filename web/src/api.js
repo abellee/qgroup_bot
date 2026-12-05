@@ -49,6 +49,7 @@ export const api = {
   logout: () => request('/logout', { method: 'POST', body: {} }),
   providers: () => request('/providers'),
   models: () => request('/models'),
+  membershipEvents: (page = 1) => request('/membership-events?page=' + page),
   saveModel: (model) => request('/models', { method: 'POST', body: model }),
   enableModel: (id) => request('/models/enable', { method: 'POST', body: { id } }),
   deleteModel: (id) => request('/models/delete', { method: 'POST', body: { id } }),

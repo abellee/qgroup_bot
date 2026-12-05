@@ -14,6 +14,45 @@ const (
 // EventGroupJoinRequest is the envelope `t` value for a user applying to join a group.
 const EventGroupJoinRequest = "GROUP_JOIN_REQUEST"
 
+const (
+	EventGroupMemberAdd    = "GROUP_MEMBER_ADD"
+	EventGroupMemberRemove = "GROUP_MEMBER_REMOVE"
+	EventInteractionCreate = "INTERACTION_CREATE"
+	EventC2CMessageCreate  = "C2C_MESSAGE_CREATE"
+	BindingButtonID        = "bind_account"
+)
+
+type MemberEvent struct {
+	Timestamp    int64  `json:"timestamp"`
+	GroupOpenID  string `json:"group_openid"`
+	MemberOpenID string `json:"member_openid"`
+}
+
+type InteractionEvent struct {
+	ID           string `json:"id"`
+	Type         int    `json:"type"`
+	Scene        string `json:"scene"`
+	ChatType     int    `json:"chat_type"`
+	UserOpenID   string `json:"user_openid"`
+	GroupOpenID  string `json:"group_openid"`
+	MemberOpenID string `json:"group_member_openid"`
+	Data         struct {
+		Resolved struct {
+			ButtonID   string `json:"button_id"`
+			ButtonData string `json:"button_data"`
+			FeatureID  string `json:"feature_id"`
+		} `json:"resolved"`
+	} `json:"data"`
+}
+
+type C2CMessageEvent struct {
+	ID      string `json:"id"`
+	Content string `json:"content"`
+	Author  struct {
+		UserOpenID string `json:"user_openid"`
+	} `json:"author"`
+}
+
 // The two shapes of a pushed group message. `GROUP_AT_MESSAGE_CREATE` fires only
 // when a member addresses the bot; `GROUP_MESSAGE_CREATE` is the full-traffic
 // mode and needs the app to have 接收所有消息 enabled. Both carry the message id

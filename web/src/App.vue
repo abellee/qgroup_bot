@@ -4,6 +4,7 @@ import { api, setCSRF } from '@/api'
 import AccountDialog from '@/components/AccountDialog.vue'
 import LoginView from '@/views/LoginView.vue'
 import ModelsView from '@/views/ModelsView.vue'
+import MembersView from '@/views/MembersView.vue'
 
 // Three states only: the first render waits for the session check, so the app
 // never flashes the model list at a logged-out operator.
@@ -11,6 +12,7 @@ const state = ref('loading')
 const username = ref('')
 const accountOpen = ref(false)
 const turnstileKey = ref('')
+const page = ref('models')
 
 function apply(session) {
   if (session && session.authenticated) {
@@ -67,7 +69,12 @@ onMounted(async () => {
     </header>
 
     <main class="wrap">
-      <ModelsView @signed-out="apply({ authenticated: false })" />
+      <nav class="page-tabs" aria-label="页面">
+        <button :class="{ plain: page !== 'models' }" :aria-current="page === 'models' ? 'page' : undefined" @click="page = 'models'">模型</button>
+        <button :class="{ plain: page !== 'members' }" :aria-current="page === 'members' ? 'page' : undefined" @click="page = 'members'">入退群记录</button>
+      </nav>
+      <ModelsView v-if="page === 'models'" @signed-out="apply({ authenticated: false })" />
+      <MembersView v-else @signed-out="apply({ authenticated: false })" />
     </main>
 
     <AccountDialog

@@ -31,7 +31,7 @@ func newTestHandler(t *testing.T, fn JoinHandler) *Handler {
 
 func newTestHandlers(t *testing.T, onJoin JoinHandler, onMessage MessageHandler) *Handler {
 	t.Helper()
-	h, err := NewHandler(docAppID, docAppSecret, 5*time.Minute, 8, onJoin, onMessage, quietLogger())
+	h, err := NewHandler(docAppID, docAppSecret, 5*time.Minute, 8, onJoin, onMessage, nil, quietLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +209,55 @@ func TestHandlerRejectsOtherMethods(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != 405 {
 		t.Fatalf("status = %d, want 405", rr.Code)
+	}
+}
+
+func TestHandlerRoutesMembershipC2CAndButtonsAndRetriesFullQueue(t *testing.T) {
+	seen := make(chan *Envelope, 4)
+	h, err := NewHandler(docAppID, docAppSecret, 5*time.Minute, 4,
+		func(context.Context, *JoinRequestEvent) {}, func(context.Context, *GroupMessageEvent) {},
+		func(_ context.Context, ev *Envelope) { seen <- ev }, quietLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.Start(ctx)
+	send := func(handler *Handler, kind string, signed bool) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"op":0,"id":"event","t":%q,"d":{"user_openid":"qq1"}}`, kind)
+		req := httptest.NewRequest("POST", "/qq/callback", strings.NewReader(body))
+		if signed {
+			ts := fmt.Sprint(time.Now().Unix())
+			req.Header.Set("X-Signature-Timestamp", ts)
+			req.Header.Set("X-Signature-Ed25519", h.keys.Sign([]byte(ts+body)))
+		}
+		rr := httptest.NewRecorder()
+		handler.ServeHTTP(rr, req)
+		return rr
+	}
+	for _, kind := range []string{EventGroupMemberAdd, EventGroupMemberRemove, EventInteractionCreate, EventC2CMessageCreate} {
+		if rr := send(h, kind, false); rr.Code != 401 {
+			t.Fatalf("unsigned %s accepted", kind)
+		}
+		if rr := send(h, kind, true); rr.Code != 200 {
+			t.Fatalf("%s: %d", kind, rr.Code)
+		}
+		select {
+		case ev := <-seen:
+			if ev.T != kind || ev.ID != "event" {
+				t.Fatalf("event=%+v", ev)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("%s was dropped", kind)
+		}
+	}
+	full := newTestHandler(t, func(context.Context, *JoinRequestEvent) {})
+	full.eventQueue = make(chan *Envelope, 1)
+	if rr := send(full, EventGroupMemberAdd, true); rr.Code != 200 {
+		t.Fatal("first event failed")
+	}
+	if rr := send(full, EventGroupMemberRemove, true); rr.Code != 503 {
+		t.Fatalf("full queue acknowledged lost event: %d", rr.Code)
 	}
 }
 
