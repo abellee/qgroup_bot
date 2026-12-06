@@ -50,6 +50,11 @@ onMounted(() => load())
         <span class="badge" :class="row.present ? 'on' : 'warn'">{{ row.present ? '入群' : '退群' }}</span>
         <div class="row-sub">群标识：{{ row.group_openid }}</div>
         <div class="row-sub">成员标识：{{ row.member_openid }}</div>
+        <details v-if="row.callback" class="callback-details">
+          <summary>完整回调 JSON</summary>
+          <pre>{{ JSON.stringify(row.callback, null, 2) }}</pre>
+        </details>
+        <div v-else class="row-meta">旧记录未保存完整回调</div>
       </div>
       <div class="row-meta">{{ time(row.timestamp) }}（北京时间）</div>
     </li>

@@ -108,7 +108,7 @@ func run() error {
 		log.Info("admin panel mounted", "path", panelPath)
 	}
 	router := chat.NewRouter(log, handlers...)
-	bindings := binding.New(st, qq, dir, cfg.AllowedGroups, log)
+	bindings := binding.New(st, qq, cfg.AllowedGroups, log)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

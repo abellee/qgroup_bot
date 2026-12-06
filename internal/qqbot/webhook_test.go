@@ -244,6 +244,9 @@ func TestHandlerRoutesMembershipC2CAndButtonsAndRetriesFullQueue(t *testing.T) {
 		}
 		select {
 		case ev := <-seen:
+			if !strings.Contains(string(ev.Raw), `"user_openid":"qq1"`) {
+				t.Fatal("original callback was lost")
+			}
 			if ev.T != kind || ev.ID != "event" {
 				t.Fatalf("event=%+v", ev)
 			}

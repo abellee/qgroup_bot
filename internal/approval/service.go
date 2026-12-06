@@ -26,8 +26,8 @@ type WelcomeSink interface {
 	Remember(memberOpenID, groupOpenID string)
 }
 
-// Service approves only active sub2api accounts with non-announcement activity
-// since registration, identified by email or username.
+// Service approves active sub2api accounts with recharge or non-announcement activity,
+// identified by email or username.
 //
 // Every other outcome leaves the request pending for a human, and nothing is
 // ever auto-rejected.
@@ -112,8 +112,8 @@ func (s *Service) HandleJoin(ctx context.Context, ev *qqbot.JoinRequestEvent) {
 		return
 	}
 	if !activity {
-		s.log.Info("join review left to manual: user has no non-announcement activity since registration",
-			append(logFields, "reason", "no non-announcement activity since registration", "lookup_type", lookupType)...)
+		s.log.Info("join review left to manual: no recharge or non-announcement activity",
+			append(logFields, "reason", "no recharge or non-announcement activity", "lookup_type", lookupType)...)
 		return
 	}
 

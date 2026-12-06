@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net/mail"
 	"strings"
 	"time"
 
 	"qgroup-bot/internal/qqbot"
 	"qgroup-bot/internal/store"
-	"qgroup-bot/internal/sub2api"
 )
 
 type Sender interface {
@@ -20,20 +18,15 @@ type Sender interface {
 	AcknowledgeInteraction(context.Context, string) error
 }
 
-type Directory interface {
-	FindUserByEmail(context.Context, string) (*sub2api.User, error)
-}
-
 type Service struct {
 	st     *store.Store
 	qq     Sender
-	dir    Directory
 	groups map[string]struct{}
 	log    *slog.Logger
 }
 
-func New(st *store.Store, qq Sender, dir Directory, groups map[string]struct{}, log *slog.Logger) *Service {
-	return &Service{st: st, qq: qq, dir: dir, groups: groups, log: log}
+func New(st *store.Store, qq Sender, groups map[string]struct{}, log *slog.Logger) *Service {
+	return &Service{st: st, qq: qq, groups: groups, log: log}
 }
 
 func (s *Service) HandleEvent(ctx context.Context, env *qqbot.Envelope) {
@@ -53,7 +46,7 @@ func (s *Service) HandleEvent(ctx context.Context, env *qqbot.Envelope) {
 			return
 		}
 		if err := s.st.RecordMembership(store.MembershipEvent{EventID: env.ID, GroupOpenID: ev.GroupOpenID, MemberOpenID: ev.MemberOpenID,
-			Present: env.T == qqbot.EventGroupMemberAdd, Timestamp: ev.Timestamp}); err != nil {
+			Present: env.T == qqbot.EventGroupMemberAdd, Timestamp: ev.Timestamp, Callback: env.Raw}); err != nil {
 			s.log.Error("membership save failed", "error", err)
 		}
 	case qqbot.EventC2CMessageCreate:
@@ -97,21 +90,13 @@ func (s *Service) begin(userOpenID string) string {
 		return "查询失败，请稍后重试。"
 	}
 	if bound {
-		return "你已绑定后台账号，无需重复绑定。"
+		return "你已完成绑定，无需重复绑定。"
 	}
 	if err := s.st.BeginBinding(userOpenID, time.Now().Add(5*time.Minute)); err != nil {
 		s.log.Error("binding request save failed", "error", err)
 		return "暂时无法开始绑定，请稍后重试。"
 	}
-	return "请在 5 分钟内发送你的后台邮箱账号。"
-}
-
-func isEmail(text string) bool {
-	if len(text) > 254 || strings.ContainsAny(text, "\r\n") {
-		return false
-	}
-	addr, err := mail.ParseAddress(text)
-	return err == nil && addr.Address == text && strings.Contains(text, "@")
+	return "请在 5 分钟内发送机器人管理后台生成的绑定码。"
 }
 
 func (s *Service) handleInput(ctx context.Context, userOpenID, text string) string {
@@ -127,7 +112,7 @@ func (s *Service) handleInput(ctx context.Context, userOpenID, text string) stri
 		return "查询失败，请稍后重试。"
 	}
 	if bound {
-		return "你已绑定后台账号，无需重复绑定。"
+		return "你已完成绑定，无需重复绑定。"
 	}
 	pending, err := s.st.AwaitingBinding(userOpenID)
 	if err != nil {
@@ -135,33 +120,24 @@ func (s *Service) handleInput(ctx context.Context, userOpenID, text string) stri
 		return "绑定服务暂时不可用，请稍后重试。"
 	}
 	if !pending {
-		return "请点击下方菜单的“绑定账号”并发送绑定指令，再输入后台邮箱。也可以直接发送 /绑定。"
+		return "请点击下方菜单的“绑定账号”并发送绑定指令，再输入绑定码。也可以直接发送 /绑定。"
 	}
-	if !isEmail(text) {
-		return "请输入完整的后台邮箱账号，例如 name@example.com。"
+	if len(text) != 32 {
+		return "请输入完整的 32 位绑定码，不要输入邮箱。"
 	}
-	user, err := s.dir.FindUserByEmail(ctx, text)
-	if err != nil {
-		s.log.Error("binding backend lookup failed", "error", err)
-		return "后台查询失败，请稍后重新发送邮箱。"
-	}
-	if user == nil {
-		return "未找到该邮箱对应的后台账号，请检查后重新输入。"
-	}
-	// shortcut: email existence does not prove ownership; add verification if bindings grant account access.
-	err = s.st.Bind(userOpenID, user.ID, user.Email)
+	err = s.st.BindCode(userOpenID, text)
 	switch {
 	case errors.Is(err, store.ErrMemberBound):
-		return "你已绑定后台账号，无需重复绑定。"
-	case errors.Is(err, store.ErrAccountBound):
-		return "该后台账号已绑定，不能重复绑定，请联系管理员。"
+		return "你已完成绑定，无需重复绑定。"
+	case errors.Is(err, store.ErrInvalidCode):
+		return "绑定码无效、已使用或已过期，请检查后重试。"
 	case errors.Is(err, store.ErrBindingExpired):
 		return "绑定已过期，请重新点击“绑定账号”按钮。"
 	case err != nil:
 		s.log.Error("binding save failed", "error", err)
 		return "绑定保存失败，请稍后重试。"
 	default:
-		s.log.Info("account bound", "user_openid", userOpenID, "user_id", user.ID)
+		s.log.Info("QQ binding completed", "user_openid", userOpenID)
 		return "绑定成功。"
 	}
 }

@@ -3,7 +3,6 @@ package binding
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 
 	"qgroup-bot/internal/qqbot"
 	"qgroup-bot/internal/store"
-	"qgroup-bot/internal/sub2api"
 )
 
 type sentReply struct{ user, msgID, eventID, text string }
@@ -31,18 +29,7 @@ func (s *senderStub) AcknowledgeInteraction(_ context.Context, id string) error 
 	return nil
 }
 
-type directoryStub struct {
-	user  *sub2api.User
-	err   error
-	calls int
-}
-
-func (d *directoryStub) FindUserByEmail(_ context.Context, _ string) (*sub2api.User, error) {
-	d.calls++
-	return d.user, d.err
-}
-
-func setup(t *testing.T) (*Service, *store.Store, *senderStub, *directoryStub) {
+func setup(t *testing.T) (*Service, *store.Store, *senderStub) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
@@ -50,8 +37,7 @@ func setup(t *testing.T) (*Service, *store.Store, *senderStub, *directoryStub) {
 	}
 	t.Cleanup(func() { st.Close() })
 	qq := &senderStub{}
-	dir := &directoryStub{}
-	return New(st, qq, dir, map[string]struct{}{"g1": {}}, slog.New(slog.NewTextHandler(io.Discard, nil))), st, qq, dir
+	return New(st, qq, map[string]struct{}{"g1": {}}, slog.New(slog.NewTextHandler(io.Discard, nil))), st, qq
 }
 
 func dispatch(s *Service, kind, id string, body any) {
@@ -63,35 +49,32 @@ func message(s *Service, user, text string) {
 	dispatch(s, qqbot.EventC2CMessageCreate, "envelope", map[string]any{"id": "message", "content": text, "author": map[string]string{"user_openid": user}})
 }
 
-func TestC2CBindingFlowAndNoRebinding(t *testing.T) {
-	s, st, qq, dir := setup(t)
+func TestC2CBindingCodeFlowAndNoRebinding(t *testing.T) {
+	s, st, qq := setup(t)
+	code, err := st.CreateBindingCode()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dispatch(s, qqbot.EventInteractionCreate, "button-event", map[string]any{
 		"id": "interaction", "type": 12, "scene": "c2c", "user_openid": "qq1",
 		"data": map[string]any{"resolved": map[string]string{"feature_id": qqbot.BindingButtonID}},
 	})
-	if len(qq.acks) != 1 || len(qq.replies) != 1 || qq.replies[0].eventID != "button-event" || qq.replies[0].user != "qq1" {
-		t.Fatalf("button response: %+v %+v", qq.acks, qq.replies)
+	if len(qq.acks) != 1 || len(qq.replies) != 1 || qq.replies[0].eventID != "button-event" || !strings.Contains(qq.replies[0].text, "绑定码") {
+		t.Fatalf("button response: %+v", qq.replies)
 	}
-	message(s, "qq2", "one@example.com")
-	if dir.calls != 0 {
-		t.Fatal("another user consumed the pending input")
+	message(s, "qq2", code)
+	if bound, _ := st.IsMemberBound("qq2"); bound {
+		t.Fatal("another user consumed pending input")
 	}
-	message(s, "qq1", "not an email")
-	if dir.calls != 0 {
-		t.Fatal("invalid email queried")
+	message(s, "qq1", "someone@example.com")
+	if !strings.Contains(qq.replies[len(qq.replies)-1].text, "不要输入邮箱") {
+		t.Fatal("email binding still accepted")
 	}
-	message(s, "qq1", "one@example.com")
-	if !strings.Contains(qq.replies[len(qq.replies)-1].text, "未找到") {
-		t.Fatal("missing account not reported")
+	message(s, "qq1", strings.Repeat("0", 32))
+	if !strings.Contains(qq.replies[len(qq.replies)-1].text, "无效") {
+		t.Fatal("invalid code not rejected")
 	}
-	dir.err = errors.New("offline")
-	message(s, "qq1", "one@example.com")
-	if bound, _ := st.IsMemberBound("qq1"); bound {
-		t.Fatal("lookup failure created a binding")
-	}
-	dir.err = nil
-	dir.user = &sub2api.User{ID: 2, Email: "one@example.com"}
-	message(s, "qq1", "one@example.com")
+	message(s, "qq1", code)
 	if bound, err := st.IsMemberBound("qq1"); err != nil || !bound {
 		t.Fatalf("not bound: %v %v", bound, err)
 	}
@@ -99,29 +82,34 @@ func TestC2CBindingFlowAndNoRebinding(t *testing.T) {
 		t.Fatal("missing success response")
 	}
 	message(s, "qq2", "/绑定")
-	message(s, "qq2", "one@example.com")
-	if !strings.Contains(qq.replies[len(qq.replies)-1].text, "已绑定") {
-		t.Fatal("duplicate account not refused")
+	message(s, "qq2", code)
+	if !strings.Contains(qq.replies[len(qq.replies)-1].text, "已使用") {
+		t.Fatal("used code not refused")
 	}
 	if bound, _ := st.IsMemberBound("qq2"); bound {
-		t.Fatal("account bound twice")
+		t.Fatal("code consumed twice")
 	}
-	calls := dir.calls
-	message(s, "qq1", "two@example.com")
-	if dir.calls != calls {
-		t.Fatal("already bound QQ queried another account")
+	other, err := st.CreateBindingCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	message(s, "qq1", "/绑定")
+	message(s, "qq1", other)
+	rows, _, err := st.ListBindingCodes(1)
+	if err != nil || rows[0].UserOpenID != "" {
+		t.Fatal("already bound QQ consumed another code")
 	}
 	if err := st.BeginBinding("expired", time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	message(s, "expired", "one@example.com")
-	if dir.calls != calls {
-		t.Fatal("expired request queried backend")
+	message(s, "expired", other)
+	if bound, _ := st.IsMemberBound("expired"); bound {
+		t.Fatal("expired request consumed code")
 	}
 }
 
 func TestMenuCommandAndMembershipOnlyRecords(t *testing.T) {
-	s, st, qq, _ := setup(t)
+	s, st, qq := setup(t)
 	message(s, "qq1", "/绑定")
 	if pending, _ := st.AwaitingBinding("qq1"); !pending {
 		t.Fatal("menu command did not begin binding")

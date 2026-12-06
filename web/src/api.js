@@ -50,6 +50,8 @@ export const api = {
   providers: () => request('/providers'),
   models: () => request('/models'),
   membershipEvents: (page = 1) => request('/membership-events?page=' + page),
+  bindingCodes: (page = 1) => request('/binding-codes?page=' + page),
+  createBindingCode: () => request('/binding-codes', { method: 'POST', body: {} }),
   saveModel: (model) => request('/models', { method: 'POST', body: model }),
   enableModel: (id) => request('/models/enable', { method: 'POST', body: { id } }),
   deleteModel: (id) => request('/models/delete', { method: 'POST', body: { id } }),

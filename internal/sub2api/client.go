@@ -70,7 +70,7 @@ type auditResponse struct {
 }
 
 // FindUser looks up a user by exact email or username and reports whether the
-// account is active and has any non-announcement activity since registration.
+// account is active and has a completed recharge or non-announcement activity.
 //
 // The admin user list search is fuzzy, so each returned row is checked against
 // the requested field before it counts.
@@ -79,11 +79,65 @@ func (c *Client) FindUser(ctx context.Context, identifier string, byEmail bool) 
 	if err != nil || item == nil {
 		return false, false, false, err
 	}
-	if item.ID <= 0 || item.CreatedAt == nil {
+	if item.ID <= 0 {
+		return false, false, false, fmt.Errorf("sub2api user response is missing id")
+	}
+	paid, rechargeErr := c.hasRecharge(ctx, item.ID)
+	if paid {
+		return true, strings.EqualFold(item.Status, "active"), true, nil
+	}
+	if item.CreatedAt == nil {
 		return false, false, false, fmt.Errorf("sub2api user response is missing id or created_at")
 	}
 	activity, err := c.hasNonAnnouncementActivity(ctx, item.ID, *item.CreatedAt, item.LastUsedAt)
+	if !activity && err == nil && rechargeErr != nil {
+		err = rechargeErr
+	}
 	return true, strings.EqualFold(item.Status, "active"), activity, err
+}
+
+// A fulfilled balance order is recharge evidence; merely creating an order is not.
+func (c *Client) hasRecharge(ctx context.Context, userID int64) (bool, error) {
+	q := url.Values{"user_id": {fmt.Sprint(userID)}, "status": {"COMPLETED"}, "order_type": {"balance"}, "page": {"1"}, "page_size": {"1"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/admin/payment/orders?"+q.Encode(), nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("x-api-key", c.adminKey)
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return false, fmt.Errorf("query recharge: %w", err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Code json.RawMessage `json:"code"`
+		Data struct {
+			Total int `json:"total"`
+			Items []struct {
+				UserID    int64      `json:"user_id"`
+				Status    string     `json:"status"`
+				OrderType string     `json:"order_type"`
+				PayAmount float64    `json:"pay_amount"`
+				PaidAt    *time.Time `json:"paid_at"`
+			} `json:"items"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out); err != nil {
+		return false, fmt.Errorf("decode recharge response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK || string(out.Code) != "0" {
+		return false, fmt.Errorf("recharge lookup failed: http=%d code=%s", resp.StatusCode, out.Code)
+	}
+	if out.Data.Total > 0 && len(out.Data.Items) == 0 {
+		return false, fmt.Errorf("recharge response missing orders")
+	}
+	for _, order := range out.Data.Items {
+		if order.UserID != userID || order.Status != "COMPLETED" || order.OrderType != "balance" || order.PayAmount <= 0 || order.PaidAt == nil {
+			return false, fmt.Errorf("recharge response does not match a paid balance order")
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 // Binding only needs an existing account, not the join-approval activity check.

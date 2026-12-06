@@ -131,10 +131,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Info("address verification arriving without signature headers")
 	}
 
+	// Preserve the original payload, including fields unknown to this version.
 	switch env.Op {
 	case OpURLValidation:
 		h.handleValidation(w, env)
 	case OpDispatch:
+		env.Raw = append(json.RawMessage(nil), body...)
 		h.handleDispatch(w, env)
 	default:
 		h.log.Info("ignored callback op", "op", env.Op, "t", env.T)

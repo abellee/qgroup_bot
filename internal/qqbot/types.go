@@ -63,11 +63,12 @@ const (
 )
 
 type Envelope struct {
-	ID string          `json:"id"`
-	Op int             `json:"op"`
-	S  json.RawMessage `json:"s"`
-	T  string          `json:"t"`
-	D  json.RawMessage `json:"d"`
+	Raw json.RawMessage `json:"-"`
+	ID  string          `json:"id"`
+	Op  int             `json:"op"`
+	S   json.RawMessage `json:"s"`
+	T   string          `json:"t"`
+	D   json.RawMessage `json:"d"`
 }
 
 type ValidationRequest struct {

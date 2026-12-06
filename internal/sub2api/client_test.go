@@ -20,6 +20,10 @@ func newStub(t *testing.T, body string) (string, *recorded) {
 	t.Helper()
 	rec := &recorded{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/admin/payment/orders" {
+			_, _ = w.Write([]byte(`{"code":0,"data":{"total":0,"items":[]}}`))
+			return
+		}
 		rec.head = r.Header.Clone()
 		if strings.HasSuffix(r.URL.Path, "/audit-logs") {
 			rec.auditQuery = r.URL.Query()
@@ -160,6 +164,10 @@ func TestFindUserReportsNoOtherActivityWhenOnlyAnnouncementReadsExist(t *testing
 
 func TestFindUserDetectsOtherActivitySinceRegistration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/admin/payment/orders" {
+			_, _ = w.Write([]byte(`{"code":0,"data":{"total":0,"items":[]}}`))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/audit-logs") {
 			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"method":"POST","path":"/api/v1/keys"}],"total":1,"page":1,"page_size":200}}`))
@@ -199,6 +207,10 @@ func TestAnnouncementReadAuditEntriesDoNotCountAsOtherActivity(t *testing.T) {
 
 func TestFindUserIgnoresAPIUseBeforeRegistration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/admin/payment/orders" {
+			_, _ = w.Write([]byte(`{"code":0,"data":{"total":0,"items":[]}}`))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/audit-logs") {
 			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[],"total":0,"page":1,"page_size":200}}`))
@@ -216,6 +228,10 @@ func TestFindUserIgnoresAPIUseBeforeRegistration(t *testing.T) {
 
 func TestFindUserFailsClosedWhenActivityLookupFails(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/admin/payment/orders" {
+			_, _ = w.Write([]byte(`{"code":0,"data":{"total":0,"items":[]}}`))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/audit-logs") {
 			w.WriteHeader(http.StatusServiceUnavailable)
