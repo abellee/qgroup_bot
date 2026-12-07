@@ -4,10 +4,7 @@ package binding
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
-	"strings"
-	"time"
 
 	"qgroup-bot/internal/qqbot"
 	"qgroup-bot/internal/store"
@@ -18,15 +15,20 @@ type Sender interface {
 	AcknowledgeInteraction(context.Context, string) error
 }
 
+type Directory interface {
+	LeaveQQGroup(context.Context, string) error
+}
+
 type Service struct {
 	st     *store.Store
 	qq     Sender
+	dir    Directory
 	groups map[string]struct{}
 	log    *slog.Logger
 }
 
-func New(st *store.Store, qq Sender, groups map[string]struct{}, log *slog.Logger) *Service {
-	return &Service{st: st, qq: qq, groups: groups, log: log}
+func New(st *store.Store, qq Sender, dir Directory, groups map[string]struct{}, log *slog.Logger) *Service {
+	return &Service{st: st, qq: qq, dir: dir, groups: groups, log: log}
 }
 
 func (s *Service) HandleEvent(ctx context.Context, env *qqbot.Envelope) {
@@ -43,11 +45,16 @@ func (s *Service) HandleEvent(ctx context.Context, env *qqbot.Envelope) {
 		s.log.Info("group membership event", "t", env.T, "group_openid", ev.GroupOpenID, "member_openid", ev.MemberOpenID, "timestamp", ev.Timestamp)
 		if s.st == nil {
 			s.log.Error("membership store unavailable")
-			return
-		}
-		if err := s.st.RecordMembership(store.MembershipEvent{EventID: env.ID, GroupOpenID: ev.GroupOpenID, MemberOpenID: ev.MemberOpenID,
+		} else if err := s.st.RecordMembership(store.MembershipEvent{EventID: env.ID, GroupOpenID: ev.GroupOpenID, MemberOpenID: ev.MemberOpenID,
 			Present: env.T == qqbot.EventGroupMemberAdd, Timestamp: ev.Timestamp, Callback: env.Raw}); err != nil {
 			s.log.Error("membership save failed", "error", err)
+		}
+		if env.T == qqbot.EventGroupMemberRemove {
+			if err := s.dir.LeaveQQGroup(ctx, ev.MemberOpenID); err != nil {
+				s.log.Error("backend membership leave failed: manual follow-up required", "event_id", env.ID, "group_openid", ev.GroupOpenID, "member_openid", ev.MemberOpenID, "error", err)
+			} else {
+				s.log.Info("backend membership left", "event_id", env.ID, "group_openid", ev.GroupOpenID, "member_openid", ev.MemberOpenID)
+			}
 		}
 	case qqbot.EventC2CMessageCreate:
 		var ev qqbot.C2CMessageEvent
@@ -55,7 +62,7 @@ func (s *Service) HandleEvent(ctx context.Context, env *qqbot.Envelope) {
 			s.log.Warn("invalid C2C message", "id", env.ID)
 			return
 		}
-		s.reply(ctx, ev.Author.UserOpenID, ev.ID, "", s.handleInput(ctx, ev.Author.UserOpenID, strings.TrimSpace(ev.Content)))
+		s.reply(ctx, ev.Author.UserOpenID, ev.ID, "", bindingUnavailable)
 	case qqbot.EventInteractionCreate:
 		var ev qqbot.InteractionEvent
 		if err := json.Unmarshal(env.D, &ev); err != nil {
@@ -76,71 +83,11 @@ func (s *Service) HandleEvent(ctx context.Context, env *qqbot.Envelope) {
 			s.log.Error("binding button acknowledgement failed", "error", err)
 			return
 		}
-		s.reply(ctx, ev.UserOpenID, "", env.ID, s.begin(ev.UserOpenID))
+		s.reply(ctx, ev.UserOpenID, "", env.ID, bindingUnavailable)
 	}
 }
 
-func (s *Service) begin(userOpenID string) string {
-	if s.st == nil {
-		return "绑定服务暂时不可用，请稍后再试。"
-	}
-	bound, err := s.st.IsMemberBound(userOpenID)
-	if err != nil {
-		s.log.Error("binding lookup failed", "error", err)
-		return "查询失败，请稍后重试。"
-	}
-	if bound {
-		return "你已完成绑定，无需重复绑定。"
-	}
-	if err := s.st.BeginBinding(userOpenID, time.Now().Add(5*time.Minute)); err != nil {
-		s.log.Error("binding request save failed", "error", err)
-		return "暂时无法开始绑定，请稍后重试。"
-	}
-	return "请在 5 分钟内发送机器人管理后台生成的绑定码。"
-}
-
-func (s *Service) handleInput(ctx context.Context, userOpenID, text string) string {
-	if text == "绑定" || text == "/绑定" || text == "绑定账号" {
-		return s.begin(userOpenID)
-	}
-	if s.st == nil {
-		return "绑定服务暂时不可用，请稍后再试。"
-	}
-	bound, err := s.st.IsMemberBound(userOpenID)
-	if err != nil {
-		s.log.Error("binding lookup failed", "error", err)
-		return "查询失败，请稍后重试。"
-	}
-	if bound {
-		return "你已完成绑定，无需重复绑定。"
-	}
-	pending, err := s.st.AwaitingBinding(userOpenID)
-	if err != nil {
-		s.log.Error("binding request lookup failed", "error", err)
-		return "绑定服务暂时不可用，请稍后重试。"
-	}
-	if !pending {
-		return "请点击下方菜单的“绑定账号”并发送绑定指令，再输入绑定码。也可以直接发送 /绑定。"
-	}
-	if len(text) != 32 {
-		return "请输入完整的 32 位绑定码，不要输入邮箱。"
-	}
-	err = s.st.BindCode(userOpenID, text)
-	switch {
-	case errors.Is(err, store.ErrMemberBound):
-		return "你已完成绑定，无需重复绑定。"
-	case errors.Is(err, store.ErrInvalidCode):
-		return "绑定码无效、已使用或已过期，请检查后重试。"
-	case errors.Is(err, store.ErrBindingExpired):
-		return "绑定已过期，请重新点击“绑定账号”按钮。"
-	case err != nil:
-		s.log.Error("binding save failed", "error", err)
-		return "绑定保存失败，请稍后重试。"
-	default:
-		s.log.Info("QQ binding completed", "user_openid", userOpenID)
-		return "绑定成功。"
-	}
-}
+const bindingUnavailable = "绑定码由 sub2api 系统生成。绑定功能暂未接通，请稍后再试。"
 
 func (s *Service) reply(ctx context.Context, userOpenID, msgID, eventID, text string) {
 	if err := s.qq.ReplyC2C(ctx, userOpenID, msgID, eventID, text); err != nil {

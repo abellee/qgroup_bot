@@ -11,30 +11,58 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"qgroup-bot/internal/qqbot"
+	"qgroup-bot/internal/sub2api"
 )
 
 type stubDirectory struct {
-	mu       sync.Mutex
-	calls    []string
-	byEmail  []bool
-	members  map[string]bool
-	disabled map[string]bool
-	activity map[string]bool
-	err      error
+	mu         sync.Mutex
+	calls      []string
+	byEmail    []bool
+	members    map[string]bool
+	disabled   map[string]bool
+	activity   map[string]bool
+	err        error
+	left       map[string]bool
+	binds      [][4]string
+	bindErr    error
+	beforeBind func()
 }
 
-func (s *stubDirectory) FindUser(_ context.Context, identifier string, byEmail bool) (bool, bool, bool, error) {
+func (s *stubDirectory) FindJoinUser(_ context.Context, identifier string, byEmail bool) (*sub2api.User, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, identifier)
 	s.byEmail = append(s.byEmail, byEmail)
 	if s.err != nil {
-		return false, false, false, s.err
+		return nil, false, s.err
 	}
 	exists := s.members[identifier]
-	return exists, exists && !s.disabled[identifier], exists && s.activity[identifier], nil
+	if !exists {
+		return nil, false, nil
+	}
+	user := &sub2api.User{ID: 1, Email: "real@user.com", Status: "active"}
+	if byEmail {
+		user.Email = identifier
+	}
+	if s.disabled[identifier] {
+		user.Status = "disabled"
+	}
+	if s.left[identifier] {
+		now := time.Now()
+		user.ChatGroupLeftAt = &now
+	}
+	return user, s.activity[identifier], nil
+}
+
+func (s *stubDirectory) BindQQGroup(_ context.Context, email, group, member, nickname string) error {
+	if s.beforeBind != nil {
+		s.beforeBind()
+	}
+	s.binds = append(s.binds, [4]string{email, group, member, nickname})
+	return s.bindErr
 }
 
 func (s *stubDirectory) lookedUp() []string {
@@ -55,8 +83,9 @@ type reviewCall struct {
 // answers nothing else, which is how these tests catch the approver reaching for
 // a send - messaging belongs to a group message handler, not to this code.
 type qqStub struct {
-	reviews []reviewCall
-	mu      sync.Mutex
+	reviews      []reviewCall
+	mu           sync.Mutex
+	failApproval bool
 }
 
 func (s *qqStub) newClient(t *testing.T) *qqbot.Client {
@@ -83,6 +112,11 @@ func (s *qqStub) newClient(t *testing.T) *qqbot.Client {
 				Op:     body["op"],
 				Body:   body,
 			})
+			if s.failApproval {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				io.WriteString(w, `{"code":500}`)
+				return
+			}
 			io.WriteString(w, `{"code":0}`)
 
 		default:
@@ -338,5 +372,50 @@ func TestExtractEmail(t *testing.T) {
 func TestMaskEmail(t *testing.T) {
 	if got := MaskEmail("abellee@example.com"); got != "a***@example.com" {
 		t.Errorf("MaskEmail = %q", got)
+	}
+}
+
+func TestPreviousDepartureAlwaysLeavesJoinPending(t *testing.T) {
+	stub := &qqStub{}
+	dir := &stubDirectory{members: map[string]bool{"paid@qq.com": true}, activity: map[string]bool{"paid@qq.com": true}, left: map[string]bool{"paid@qq.com": true}}
+	svc := NewService(stub.newClient(t), dir, map[string]struct{}{"g1": {}}, nil, discardLogger())
+	svc.HandleJoin(context.Background(), qaEvent("g1", "m1", "jr1", "邮箱", "paid@qq.com"))
+	if len(stub.reviewed()) != 0 || len(dir.binds) != 0 {
+		t.Fatal("previous departure was approved or bound")
+	}
+}
+
+func TestBindOnlyAfterSuccessfulApprovalUsesMatchedEmailAndNickname(t *testing.T) {
+	for _, failApproval := range []bool{false, true} {
+		stub := &qqStub{failApproval: failApproval}
+		dir := &stubDirectory{members: map[string]bool{"alice": true}, activity: map[string]bool{"alice": true}}
+		dir.beforeBind = func() {
+			if len(stub.reviewed()) != 1 {
+				t.Error("binding ran before approval")
+			}
+		}
+		svc := NewService(stub.newClient(t), dir, map[string]struct{}{"g1": {}}, nil, discardLogger())
+		ev := qaEvent("g1", "member-id", "jr1", "用户名", "alice")
+		ev.Username = "QQ昵称"
+		svc.HandleJoin(context.Background(), ev)
+		if failApproval {
+			if len(dir.binds) != 0 {
+				t.Fatal("failed approval triggered binding")
+			}
+		} else if len(dir.binds) != 1 || dir.binds[0] != [4]string{"real@user.com", "g1", "member-id", "QQ昵称"} {
+			t.Fatalf("binding = %v", dir.binds)
+		}
+	}
+}
+
+func TestBindingFailureIsReportedWithoutRepeatingApproval(t *testing.T) {
+	stub := &qqStub{}
+	dir := &stubDirectory{members: map[string]bool{"a@qq.com": true}, activity: map[string]bool{"a@qq.com": true}, bindErr: errors.New("backend unavailable")}
+	var logs strings.Builder
+	sink := &welcomeSink{}
+	svc := NewService(stub.newClient(t), dir, map[string]struct{}{"g1": {}}, sink, slog.New(slog.NewTextHandler(&logs, nil)))
+	svc.HandleJoin(context.Background(), qaEvent("g1", "m1", "jr1", "邮箱", "a@qq.com"))
+	if len(stub.reviewed()) != 1 || len(dir.binds) != 1 || sink.calls != 1 || !strings.Contains(logs.String(), "manual follow-up required") {
+		t.Fatalf("binding failure was hidden: %s", logs.String())
 	}
 }

@@ -10,13 +10,15 @@ import (
 	"unicode"
 
 	"qgroup-bot/internal/qqbot"
+	"qgroup-bot/internal/sub2api"
 )
 
 var emailPattern = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
 // Directory looks up an exact email or username and reports account status and activity.
 type Directory interface {
-	FindUser(ctx context.Context, identifier string, byEmail bool) (exists, active, activity bool, err error)
+	FindJoinUser(ctx context.Context, identifier string, byEmail bool) (*sub2api.User, bool, error)
+	BindQQGroup(ctx context.Context, email, groupID, memberID, nickname string) error
 }
 
 // WelcomeSink remembers members whose approval just landed, so the group
@@ -95,18 +97,22 @@ func (s *Service) HandleJoin(ctx context.Context, ev *qqbot.JoinRequestEvent) {
 		logFields = append(logFields, "identifier_type", lookupType)
 	}
 
-	found, active, activity, err := s.dir.FindUser(ctx, identifier, byEmail)
+	user, activity, err := s.dir.FindJoinUser(ctx, identifier, byEmail)
 	if err != nil {
 		s.log.Error("join review deferred: sub2api lookup failed",
 			append(logFields, "error", err)...)
 		return
 	}
-	if !found {
+	if user == nil {
 		s.log.Info("join review left to manual: account not found",
 			append(logFields, "reason", "account not found", "lookup_type", lookupType)...)
 		return
 	}
-	if !active {
+	if user.ChatGroupLeftAt != nil {
+		s.log.Info("join review left to manual: previous departure", append(logFields, "chat_group_left_at", user.ChatGroupLeftAt)...)
+		return
+	}
+	if !strings.EqualFold(user.Status, "active") {
 		s.log.Info("join review left to manual: user is not active",
 			append(logFields, "reason", "user not active", "lookup_type", lookupType)...)
 		return
@@ -120,6 +126,11 @@ func (s *Service) HandleJoin(ctx context.Context, ev *qqbot.JoinRequestEvent) {
 	if err := s.qq.ApproveJoin(ctx, ev); err != nil {
 		s.log.Error("join approval failed", append(logFields, "action", "approve", "error", err)...)
 		return
+	}
+	if err := s.dir.BindQQGroup(ctx, strings.ToLower(strings.TrimSpace(user.Email)), ev.GroupOpenID, ev.MemberOpenID, ev.Username); err != nil {
+		s.log.Error("join approved but backend binding failed: manual follow-up required", append(logFields, "user_id", user.ID, "error", err)...)
+	} else {
+		s.log.Info("approved member bound to backend", append(logFields, "user_id", user.ID)...)
 	}
 	// The platform refuses a reply to a join event and refuses active
 	// messages, so the greeting cannot leave now; the sink remembers the

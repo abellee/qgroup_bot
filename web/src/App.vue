@@ -5,7 +5,6 @@ import AccountDialog from '@/components/AccountDialog.vue'
 import LoginView from '@/views/LoginView.vue'
 import ModelsView from '@/views/ModelsView.vue'
 import MembersView from '@/views/MembersView.vue'
-import BindingsView from '@/views/BindingsView.vue'
 
 // Three states only: the first render waits for the session check, so the app
 // never flashes the model list at a logged-out operator.
@@ -73,11 +72,9 @@ onMounted(async () => {
       <nav class="page-tabs" aria-label="页面">
         <button :class="{ plain: page !== 'models' }" :aria-current="page === 'models' ? 'page' : undefined" @click="page = 'models'">模型</button>
         <button :class="{ plain: page !== 'members' }" :aria-current="page === 'members' ? 'page' : undefined" @click="page = 'members'">入退群记录</button>
-        <button :class="{ plain: page !== 'bindings' }" :aria-current="page === 'bindings' ? 'page' : undefined" @click="page = 'bindings'">QQ 绑定</button>
       </nav>
       <ModelsView v-if="page === 'models'" @signed-out="apply({ authenticated: false })" />
-      <MembersView v-else-if="page === 'members'" @signed-out="apply({ authenticated: false })" />
-      <BindingsView v-else @signed-out="apply({ authenticated: false })" />
+      <MembersView v-else @signed-out="apply({ authenticated: false })" />
     </main>
 
     <AccountDialog

@@ -62,7 +62,7 @@ func TestBindingEmailLookupNeedsExistenceOnlyAndExactMatch(t *testing.T) {
 }
 
 func TestFindUserByEmailUsesAdminKeyAndExactMatch(t *testing.T) {
-	base, rec := newStub(t, `{"code":0,"message":"success","data":{"total":1,"items":[{"id":4,"email":"`+realEmail+`","username":"abel","status":"active","created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-13T00:00:00Z"}]}}`)
+	base, rec := newStub(t, `{"code":0,"message":"success","data":{"total":1,"items":[{"id":4,"email":"`+realEmail+`","username":"abel","status":"active","chat_group_left_at":null,"created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-13T00:00:00Z"}]}}`)
 	c := New(base, "admin-key", "/api/v1/admin/users", &http.Client{})
 
 	found, active, used, err := c.FindUser(context.Background(), realEmail, true)
@@ -109,7 +109,7 @@ func TestFindUserRejectsFuzzyEmailNeighbours(t *testing.T) {
 }
 
 func TestFindUserMatchesCaseAndPadding(t *testing.T) {
-	base, _ := newStub(t, `{"code":0,"data":{"total":1,"items":[{"id":4,"email":" AbelLee@Example.COM ","status":"active","created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-13T00:00:00Z"}]}}`)
+	base, _ := newStub(t, `{"code":0,"data":{"total":1,"items":[{"id":4,"email":" AbelLee@Example.COM ","status":"active","chat_group_left_at":null,"created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-13T00:00:00Z"}]}}`)
 	c := New(base, "k", "/api/v1/admin/users", &http.Client{})
 	found, active, used, err := c.FindUser(context.Background(), realEmail, true)
 	if err != nil {
@@ -121,7 +121,7 @@ func TestFindUserMatchesCaseAndPadding(t *testing.T) {
 }
 
 func TestFindUserMatchesUsernameAndReturnsStatus(t *testing.T) {
-	base, rec := newStub(t, `{"code":0,"data":{"total":1,"items":[{"id":4,"email":"other@example.com","username":"Abel","status":"disabled","created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-13T00:00:00Z"}]}}`)
+	base, rec := newStub(t, `{"code":0,"data":{"total":1,"items":[{"id":4,"email":"other@example.com","username":"Abel","status":"disabled","chat_group_left_at":null,"created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-13T00:00:00Z"}]}}`)
 	c := New(base, "k", "/api/v1/admin/users", &http.Client{})
 	found, active, used, err := c.FindUser(context.Background(), "abel", false)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestFindUserDoesNotMatchEmailWhenLookingUpUsername(t *testing.T) {
 }
 
 func TestFindUserReportsNoOtherActivityWhenOnlyAnnouncementReadsExist(t *testing.T) {
-	base, rec := newStub(t, `{"code":0,"data":{"total":1,"items":[{"id":7,"email":"`+realEmail+`","username":"abel","status":"active","created_at":"2026-11-12T00:00:00Z","last_used_at":null}]}}`)
+	base, rec := newStub(t, `{"code":0,"data":{"total":1,"items":[{"id":7,"email":"`+realEmail+`","username":"abel","status":"active","chat_group_left_at":null,"created_at":"2026-11-12T00:00:00Z","last_used_at":null}]}}`)
 	c := New(base, "k", "/api/v1/admin/users", &http.Client{})
 	found, active, activity, err := c.FindUser(context.Background(), realEmail, true)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestFindUserDetectsOtherActivitySinceRegistration(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[{"method":"POST","path":"/api/v1/keys"}],"total":1,"page":1,"page_size":200}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"code":0,"data":{"total":1,"items":[{"id":8,"email":"` + realEmail + `","username":"abel","status":"active","created_at":"2026-11-12T00:00:00Z","last_used_at":null}]}}`))
+		_, _ = w.Write([]byte(`{"code":0,"data":{"total":1,"items":[{"id":8,"email":"` + realEmail + `","username":"abel","status":"active","chat_group_left_at":null,"created_at":"2026-11-12T00:00:00Z","last_used_at":null}]}}`))
 	}))
 	defer srv.Close()
 	c := New(srv.URL, "k", "/api/v1/admin/users", &http.Client{})
@@ -216,7 +216,7 @@ func TestFindUserIgnoresAPIUseBeforeRegistration(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":0,"data":{"items":[],"total":0,"page":1,"page_size":200}}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"code":0,"data":{"total":1,"items":[{"id":9,"email":"` + realEmail + `","username":"abel","status":"active","created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-11T00:00:00Z"}]}}`))
+		_, _ = w.Write([]byte(`{"code":0,"data":{"total":1,"items":[{"id":9,"email":"` + realEmail + `","username":"abel","status":"active","chat_group_left_at":null,"created_at":"2026-11-12T00:00:00Z","last_used_at":"2026-11-11T00:00:00Z"}]}}`))
 	}))
 	defer srv.Close()
 	c := New(srv.URL, "k", "/api/v1/admin/users", &http.Client{})
@@ -238,7 +238,7 @@ func TestFindUserFailsClosedWhenActivityLookupFails(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":500,"message":"unavailable"}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"code":0,"data":{"total":1,"items":[{"id":10,"email":"` + realEmail + `","username":"abel","status":"active","created_at":"2026-11-12T00:00:00Z","last_used_at":null}]}}`))
+		_, _ = w.Write([]byte(`{"code":0,"data":{"total":1,"items":[{"id":10,"email":"` + realEmail + `","username":"abel","status":"active","chat_group_left_at":null,"created_at":"2026-11-12T00:00:00Z","last_used_at":null}]}}`))
 	}))
 	defer srv.Close()
 	c := New(srv.URL, "k", "/api/v1/admin/users", &http.Client{})

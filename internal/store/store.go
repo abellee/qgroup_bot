@@ -89,28 +89,6 @@ CREATE TABLE IF NOT EXISTS membership_events (
 	callback_json TEXT NOT NULL DEFAULT 'null'
 );
 CREATE INDEX IF NOT EXISTS membership_events_time ON membership_events (event_at DESC, event_id);
-
-CREATE TABLE IF NOT EXISTS binding_requests (
-	user_openid TEXT PRIMARY KEY,
-	expires_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS qq_bindings (
-	user_openid TEXT PRIMARY KEY,
-	user_id INTEGER NOT NULL UNIQUE,
-	email TEXT NOT NULL COLLATE NOCASE UNIQUE,
-	bound_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS binding_codes (
-	id INTEGER PRIMARY KEY,
-	code_hash TEXT NOT NULL UNIQUE,
-	code_hint TEXT NOT NULL,
-	created_at INTEGER NOT NULL,
-	expires_at INTEGER NOT NULL,
-	user_openid TEXT UNIQUE,
-	bound_at INTEGER
-);
 `
 
 func (s *Store) migrate() error {

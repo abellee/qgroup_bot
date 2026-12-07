@@ -17,7 +17,7 @@ func TestRechargeAllowsApprovalBeforeActivityLookup(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/api/v1/admin/users":
-				fmt.Fprintf(w, `{"code":0,"data":{"total":1,"items":[{"id":2,"email":"paid@example.com","status":%q}]}}`, status)
+				fmt.Fprintf(w, `{"code":0,"data":{"total":1,"items":[{"id":2,"email":"paid@example.com","chat_group_left_at":null,"status":%q}]}}`, status)
 			case "/api/v1/admin/payment/orders":
 				q := r.URL.Query()
 				if q.Get("user_id") != "2" || q.Get("status") != "COMPLETED" || q.Get("order_type") != "balance" || r.Header.Get("x-api-key") != "key" {

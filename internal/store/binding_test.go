@@ -57,3 +57,32 @@ func TestMembershipMigrationKeepsOldRecords(t *testing.T) {
 		t.Fatalf("legacy record changed: %+v %d %v", rows, total, err)
 	}
 }
+
+func TestOpenPreservesRetiredLocalBindingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-bindings.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE binding_codes (code_hash TEXT, user_openid TEXT);
+		INSERT INTO binding_codes VALUES ('old-code-hash','old-qq');
+		CREATE TABLE qq_bindings (user_openid TEXT, user_id INTEGER);
+		INSERT INTO qq_bindings VALUES ('legacy-qq',2);`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var qq string
+	if err := st.db.QueryRow(`SELECT user_openid FROM binding_codes WHERE code_hash = 'old-code-hash'`).Scan(&qq); err != nil || qq != "old-qq" {
+		t.Fatalf("old codes changed: %s %v", qq, err)
+	}
+	var userID int64
+	if err := st.db.QueryRow(`SELECT user_id FROM qq_bindings WHERE user_openid = 'legacy-qq'`).Scan(&userID); err != nil || userID != 2 {
+		t.Fatalf("old bindings changed: %d %v", userID, err)
+	}
+}

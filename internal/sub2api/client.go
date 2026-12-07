@@ -38,12 +38,29 @@ func New(baseURL, adminKey, userRoute string, hc *http.Client) *Client {
 
 // User is the backend identity used by both join approval and C2C binding.
 type User struct {
-	ID         int64      `json:"id"`
-	Email      string     `json:"email"`
-	Username   string     `json:"username"`
-	Status     string     `json:"status"`
-	LastUsedAt *time.Time `json:"last_used_at"`
-	CreatedAt  *time.Time `json:"created_at"`
+	ID                   int64      `json:"id"`
+	Email                string     `json:"email"`
+	Username             string     `json:"username"`
+	Status               string     `json:"status"`
+	LastUsedAt           *time.Time `json:"last_used_at"`
+	CreatedAt            *time.Time `json:"created_at"`
+	ChatGroupLeftAt      *time.Time `json:"chat_group_left_at"`
+	chatGroupLeftAtKnown bool
+}
+
+func (u *User) UnmarshalJSON(raw []byte) error {
+	type plainUser User
+	var value plainUser
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	*u = User(value)
+	_, u.chatGroupLeftAtKnown = fields["chat_group_left_at"]
+	return nil
 }
 
 // The admin envelope uses either a numeric code or a string error token.
@@ -75,25 +92,41 @@ type auditResponse struct {
 // The admin user list search is fuzzy, so each returned row is checked against
 // the requested field before it counts.
 func (c *Client) FindUser(ctx context.Context, identifier string, byEmail bool) (bool, bool, bool, error) {
-	item, err := c.findUser(ctx, identifier, byEmail)
-	if err != nil || item == nil {
+	item, activity, err := c.FindJoinUser(ctx, identifier, byEmail)
+	if item == nil {
 		return false, false, false, err
 	}
+	return true, strings.EqualFold(item.Status, "active"), activity, err
+}
+
+// FindJoinUser retains the matched identity for binding after QQ approval.
+func (c *Client) FindJoinUser(ctx context.Context, identifier string, byEmail bool) (*User, bool, error) {
+	item, err := c.findUser(ctx, identifier, byEmail)
+	if err != nil || item == nil {
+		return nil, false, err
+	}
 	if item.ID <= 0 {
-		return false, false, false, fmt.Errorf("sub2api user response is missing id")
+		return nil, false, fmt.Errorf("sub2api user response is missing id")
+	}
+	if !item.chatGroupLeftAtKnown {
+		return nil, false, fmt.Errorf("sub2api user response is missing chat_group_left_at; backend upgrade required before automatic approval")
+	}
+	// A previous departure always requires manual review, even for paid users.
+	if item.ChatGroupLeftAt != nil {
+		return item, false, nil
 	}
 	paid, rechargeErr := c.hasRecharge(ctx, item.ID)
 	if paid {
-		return true, strings.EqualFold(item.Status, "active"), true, nil
+		return item, true, nil
 	}
 	if item.CreatedAt == nil {
-		return false, false, false, fmt.Errorf("sub2api user response is missing id or created_at")
+		return nil, false, fmt.Errorf("sub2api user response is missing id or created_at")
 	}
 	activity, err := c.hasNonAnnouncementActivity(ctx, item.ID, *item.CreatedAt, item.LastUsedAt)
 	if !activity && err == nil && rechargeErr != nil {
 		err = rechargeErr
 	}
-	return true, strings.EqualFold(item.Status, "active"), activity, err
+	return item, activity, err
 }
 
 // A fulfilled balance order is recharge evidence; merely creating an order is not.

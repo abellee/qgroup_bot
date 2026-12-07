@@ -161,7 +161,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc(s.path+"/api/account", s.authed(s.handleAccountUpdate))
 	mux.HandleFunc(s.path+"/api/providers", s.authed(s.handleProviders))
 	mux.HandleFunc(s.path+"/api/membership-events", s.authed(s.handleMembershipEvents))
-	mux.HandleFunc(s.path+"/api/binding-codes", s.authed(s.handleBindingCodes))
 
 	// Everything else is the bundle: the app itself and its hashed assets.
 	mux.HandleFunc(s.path+"/", s.serveStatic)
